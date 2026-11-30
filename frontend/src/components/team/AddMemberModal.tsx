@@ -1,6 +1,7 @@
 import React, { useRef, useState, useEffect } from 'react';
-import { X, Camera, Copy, CheckCircle2, Sparkles, Loader2, Info, AlertCircle } from 'lucide-react';
+import { X, Camera, Copy, CheckCircle2, Sparkles, Loader2, Info, AlertCircle, MailCheck, Send, ShieldCheck } from 'lucide-react';
 import { AVATAR_PRESETS } from './teamUi';
+import { api } from '../../services/api';
 import { useConfirm } from '../../hooks/useConfirm';
 import { isDirty } from '../../hooks/isDirty';
 import { RoleSelector } from './RoleSelector';
@@ -48,14 +49,86 @@ export const AddMemberModal: React.FC<Props> = ({
   const [isDragging, setIsDragging] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
   const [validationError, setValidationError] = useState('');
+  const [otpSentTo, setOtpSentTo] = useState('');
+  const [otpCode, setOtpCode] = useState('');
+  const [verifiedEmail, setVerifiedEmail] = useState('');
+  const [sendingOtp, setSendingOtp] = useState(false);
+  const [verifyingOtp, setVerifyingOtp] = useState(false);
+  const [otpCooldown, setOtpCooldown] = useState(0);
+  const [otpStatus, setOtpStatus] = useState('');
+  const [otpError, setOtpError] = useState('');
   const { confirm, element: confirmDialog } = useConfirm();
   const baseline = useRef<AddMemberForm | null>(null);
 
   useEffect(() => {
-    if (open) baseline.current = form;
-    else baseline.current = null;
+    if (open) {
+      baseline.current = form;
+    } else {
+      baseline.current = null;
+      setOtpSentTo('');
+      setOtpCode('');
+      setVerifiedEmail('');
+      setOtpCooldown(0);
+      setOtpStatus('');
+      setOtpError('');
+      setValidationError('');
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  useEffect(() => {
+    if (otpCooldown <= 0) return;
+    const timer = setInterval(() => {
+      setOtpCooldown((s) => (s > 1 ? s - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [otpCooldown]);
+
+  const normalizedEmail = form.email.trim().toLowerCase();
+  const isEmailVerified = Boolean(normalizedEmail && verifiedEmail === normalizedEmail);
+  const isOtpAwaiting = Boolean(normalizedEmail && otpSentTo === normalizedEmail && !isEmailVerified);
+
+  const handleSendInviteOtp = async () => {
+    setOtpError('');
+    setOtpStatus('');
+    if (!isValidEmail(form.email)) {
+      setOtpError('Please enter a valid email address first.');
+      return;
+    }
+    try {
+      setSendingOtp(true);
+      const res = await api.users.sendInviteOtp(normalizedEmail);
+      setOtpSentTo(normalizedEmail);
+      setOtpCode('');
+      setOtpCooldown(res.cooldownSeconds || 60);
+      setOtpStatus(`6-digit OTP sent to ${normalizedEmail}. Ask the member to share it.`);
+    } catch (err: any) {
+      setOtpError(err?.message || 'Could not send verification OTP.');
+    } finally {
+      setSendingOtp(false);
+    }
+  };
+
+  const handleVerifyInviteOtp = async () => {
+    setOtpError('');
+    setOtpStatus('');
+    const cleanCode = otpCode.replace(/\D/g, '').trim();
+    if (cleanCode.length !== 6) {
+      setOtpError('Enter the 6-digit code sent to the email.');
+      return;
+    }
+    try {
+      setVerifyingOtp(true);
+      await api.users.verifyInviteOtp(normalizedEmail, cleanCode);
+      setVerifiedEmail(normalizedEmail);
+      setOtpStatus('Email verified successfully!');
+      setValidationError('');
+    } catch (err: any) {
+      setOtpError(err?.message || 'Invalid or expired OTP code.');
+    } finally {
+      setVerifyingOtp(false);
+    }
+  };
 
   // Once credentials are shown, closing is the intended action — no guard.
   const requestClose = async () => {
@@ -81,6 +154,10 @@ export const AddMemberModal: React.FC<Props> = ({
     }
     if (!isValidEmail(form.email)) {
       setValidationError('Please enter a valid email address (e.g. member@company.com)');
+      return;
+    }
+    if (!isEmailVerified) {
+      setValidationError('Please verify the member\'s email address via OTP before adding.');
       return;
     }
     if (form.phone && form.phone.trim()) {
@@ -231,9 +308,158 @@ export const AddMemberModal: React.FC<Props> = ({
                 <label style={labelStyle}>Full Name *</label>
                 <input type="text" value={form.name} maxLength={80} placeholder="e.g. Sarah Jenkins" required onChange={(e) => onFormChange({ name: sanitizePersonName(e.target.value) })} style={inputStyle} />
               </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <label style={labelStyle}>Email Address *</label>
-                <input type="email" value={form.email} maxLength={120} placeholder="e.g. sarah@company.com" required onChange={(e) => onFormChange({ email: e.target.value.trimStart() })} style={inputStyle} />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <label style={labelStyle}>Email Address *</label>
+                  {isEmailVerified && (
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        fontSize: 11,
+                        fontWeight: 700,
+                        padding: '2px 8px',
+                        borderRadius: 999,
+                        background: 'rgba(16, 185, 129, 0.12)',
+                        color: '#059669',
+                        border: '1px solid rgba(16, 185, 129, 0.28)',
+                      }}
+                    >
+                      <MailCheck size={12} /> Verified Email
+                    </span>
+                  )}
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <input
+                    type="email"
+                    value={form.email}
+                    maxLength={120}
+                    placeholder="e.g. sarah@company.com"
+                    required
+                    onChange={(e) => {
+                      const nextEmail = e.target.value.trimStart();
+                      onFormChange({ email: nextEmail });
+                      if (nextEmail.trim().toLowerCase() !== verifiedEmail) {
+                        setVerifiedEmail('');
+                      }
+                      if (nextEmail.trim().toLowerCase() !== otpSentTo) {
+                        setOtpSentTo('');
+                        setOtpCode('');
+                      }
+                      setOtpError('');
+                      setOtpStatus('');
+                    }}
+                    style={{ ...inputStyle, flex: 1 }}
+                  />
+                  {!isEmailVerified && (
+                    <button
+                      type="button"
+                      onClick={handleSendInviteOtp}
+                      disabled={sendingOtp || otpCooldown > 0 || !isValidEmail(form.email)}
+                      style={{
+                        padding: '10px 14px',
+                        borderRadius: 10,
+                        border: '1px solid var(--border)',
+                        background: isValidEmail(form.email) && otpCooldown === 0 ? 'var(--solid-btn-bg)' : 'var(--bg-raised)',
+                        color: isValidEmail(form.email) && otpCooldown === 0 ? 'var(--solid-btn-text)' : 'var(--text-muted)',
+                        fontSize: 12,
+                        fontWeight: 700,
+                        cursor: sendingOtp || otpCooldown > 0 || !isValidEmail(form.email) ? 'not-allowed' : 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        whiteSpace: 'nowrap',
+                        flexShrink: 0,
+                      }}
+                    >
+                      {sendingOtp ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
+                      <span>
+                        {sendingOtp
+                          ? 'Sending…'
+                          : otpCooldown > 0
+                          ? `Resend (${otpCooldown}s)`
+                          : isOtpAwaiting
+                          ? 'Resend OTP'
+                          : 'Send OTP'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+
+                {isOtpAwaiting && (
+                  <div
+                    style={{
+                      padding: '12px 14px',
+                      borderRadius: 12,
+                      background: 'var(--bg-subtle)',
+                      border: '1px solid var(--border-focus, var(--border))',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 8,
+                    }}
+                  >
+                    <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <ShieldCheck size={14} style={{ color: '#2563eb' }} />
+                      <span>Enter 6-digit OTP sent to {normalizedEmail}</span>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={6}
+                        value={otpCode}
+                        placeholder="000000"
+                        onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        style={{
+                          ...inputStyle,
+                          flex: 1,
+                          fontFamily: 'monospace',
+                          fontSize: 15,
+                          fontWeight: 800,
+                          letterSpacing: '0.28em',
+                          textAlign: 'center',
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={handleVerifyInviteOtp}
+                        disabled={verifyingOtp || otpCode.length !== 6}
+                        style={{
+                          padding: '10px 16px',
+                          borderRadius: 10,
+                          border: 'none',
+                          background: otpCode.length === 6 ? '#059669' : 'var(--bg-raised)',
+                          color: otpCode.length === 6 ? '#ffffff' : 'var(--text-muted)',
+                          fontSize: 12.5,
+                          fontWeight: 700,
+                          cursor: verifyingOtp || otpCode.length !== 6 ? 'not-allowed' : 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {verifyingOtp ? <Loader2 size={13} className="animate-spin" /> : <CheckCircle2 size={13} />}
+                        <span>{verifyingOtp ? 'Verifying…' : 'Verify OTP'}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {otpStatus && (
+                  <div style={{ fontSize: 11.5, fontWeight: 600, color: '#059669', display: 'flex', alignItems: 'center', gap: 5 }}>
+                    <CheckCircle2 size={12} />
+                    <span>{otpStatus}</span>
+                  </div>
+                )}
+                {otpError && (
+                  <div style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--danger-text, #ef4444)', display: 'flex', alignItems: 'center', gap: 5 }}>
+                    <AlertCircle size={12} />
+                    <span>{otpError}</span>
+                  </div>
+                )}
               </div>
               <div className="rg-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -293,10 +519,27 @@ export const AddMemberModal: React.FC<Props> = ({
                 style={{ padding: '10px 18px', background: 'var(--bg-raised)', color: 'var(--text-primary)', border: '1px solid var(--border)', borderRadius: 10, fontSize: 13, fontWeight: 700, cursor: 'pointer' }}>
                 Cancel
               </button>
-              <button type="submit" disabled={submitting}
-                style={{ padding: '10px 18px', background: 'var(--solid-btn-bg)', color: 'var(--solid-btn-text)', border: 'none', borderRadius: 10, fontSize: 13, fontWeight: 700, cursor: submitting ? 'not-allowed' : 'pointer', opacity: submitting ? 0.7 : 1, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <button
+                type="submit"
+                disabled={submitting || !isEmailVerified}
+                title={!isEmailVerified ? 'Verify email via OTP before adding this member' : undefined}
+                style={{
+                  padding: '10px 18px',
+                  background: 'var(--solid-btn-bg)',
+                  color: 'var(--solid-btn-text)',
+                  border: 'none',
+                  borderRadius: 10,
+                  fontSize: 13,
+                  fontWeight: 700,
+                  cursor: submitting || !isEmailVerified ? 'not-allowed' : 'pointer',
+                  opacity: submitting || !isEmailVerified ? 0.5 : 1,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                }}
+              >
                 {submitting && <Loader2 className="animate-spin" style={{ width: 14, height: 14 }} />}
-                {submitting ? 'Adding…' : 'Add Member'}
+                {submitting ? 'Adding…' : isEmailVerified ? 'Add Member' : 'Verify Email First'}
               </button>
             </div>
           </form>

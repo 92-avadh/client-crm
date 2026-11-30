@@ -1,0 +1,26 @@
+User-agent: *
+Allow: /
+Allow: /login
+Allow: /signup
+Allow: /privacy-policy
+Allow: /terms
+Allow: /security
+
+Disallow: /dashboard
+Disallow: /clients
+Disallow: /projects
+Disallow: /tasks
+Disallow: /invoices
+Disallow: /finance
+Disallow: /expenses
+Disallow: /retention
+Disallow: /meetings
+Disallow: /leads
+Disallow: /team
+Disallow: /inbox
+Disallow: /settings
+Disallow: /portal
+Disallow: /onboard
+Disallow: /api/
+
+Sitemap: https://client-crm.dhameliyaavadh592.workers.dev/sitemap.xml

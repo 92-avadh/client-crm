@@ -91,6 +91,15 @@ export interface Brand {
 
 export type ProjectStatus = 'Not started' | 'In Progress' | 'On Hold' | 'Completed';
 
+export interface WorkContribution {
+  memberId: string | null;
+  memberName: string;
+  fromProgress: number;
+  toProgress: number;
+  note?: string;
+  handedOffAt?: string;
+}
+
 export interface Project {
   id: string;
   brandId: string;
@@ -102,6 +111,7 @@ export interface Project {
   assignedMemberIds: string[];
   billingAmount?: number;
   progress: number;
+  contributions?: WorkContribution[];
 }
 
 export type TaskPriority = 'Urgent' | 'High' | 'Medium' | 'Low';
@@ -117,6 +127,8 @@ export interface Task {
   dueDate: string;
   priority: TaskPriority;
   status: TaskStatus;
+  progress?: number;
+  contributions?: WorkContribution[];
   ownerId?: string;
 }
 

@@ -13,6 +13,8 @@ import {
   Check,
   Edit3,
   Trash2,
+  ArrowRightLeft,
+  Users,
 } from 'lucide-react';
 import { useConfirm } from '../../hooks/useConfirm';
 import {
@@ -162,7 +164,7 @@ export const ProjectsAndTasks: React.FC = () => {
   const { pathname } = useLocation();
   const activeTab: 'tasks' | 'projects' = pathname === ROUTES.projects ? 'projects' : 'tasks';
   const setActiveTab = (tab: 'tasks' | 'projects') => setNavTab(tab);
-  const [taskView, setTaskView] = useState<'kanban' | 'list'>('kanban');
+  const [taskView, setTaskView] = useState<'kanban' | 'list'>('list');
   const [showAddTaskModal, setShowAddTaskModal] = useState(false);
   const [showAddProjectModal, setShowAddProjectModal] = useState(false);
 
@@ -205,8 +207,89 @@ export const ProjectsAndTasks: React.FC = () => {
     dueDate: '',
     priority: 'Medium' as TaskPriority,
     status: 'To Do' as TaskStatus,
+    progress: 0,
   });
   const baselineTask = React.useRef<typeof editTaskForm | null>(null);
+
+  // Quick work-handoff modal (shared for Tasks & Projects)
+  const [handoffTarget, setHandoffTarget] = useState<{
+    kind: 'task' | 'project';
+    id: string;
+    title: string;
+    currentMemberId?: string;
+    currentMemberIds?: string[];
+    currentProgress: number;
+  } | null>(null);
+  const [handoffForm, setHandoffForm] = useState({
+    completedPercent: 50,
+    toMemberId: '',
+    fromMemberId: '',
+    note: '',
+  });
+  const [submittingHandoff, setSubmittingHandoff] = useState(false);
+
+  const openTaskHandoff = (task: any) => {
+    const activeUsers = (allUsers || []).filter((u) => u && u.role !== 'brand' && u.isActive !== false && u.status !== 'inactive');
+    const nextCandidate = activeUsers.find((u) => u.id !== task.assigneeId)?.id || '';
+    setHandoffTarget({
+      kind: 'task',
+      id: task.id,
+      title: task.title,
+      currentMemberId: task.assigneeId,
+      currentProgress: Number(task.progress ?? 0),
+    });
+    setHandoffForm({
+      completedPercent: Number(task.progress ?? 0) > 0 ? Number(task.progress) : 50,
+      toMemberId: nextCandidate,
+      fromMemberId: task.assigneeId || currentUser.id,
+      note: '',
+    });
+  };
+
+  const openProjectHandoff = (proj: any) => {
+    const activeUsers = (allUsers || []).filter((u) => u && u.role !== 'brand' && u.isActive !== false && u.status !== 'inactive');
+    const assigned = Array.isArray(proj.assignedMemberIds) ? proj.assignedMemberIds : [];
+    const nextCandidate = activeUsers.find((u) => !assigned.includes(u.id))?.id || activeUsers[0]?.id || '';
+    setHandoffTarget({
+      kind: 'project',
+      id: proj.id,
+      title: proj.name,
+      currentMemberIds: assigned,
+      currentProgress: Number(proj.progress ?? 0),
+    });
+    setHandoffForm({
+      completedPercent: Number(proj.progress ?? 0) > 0 ? Number(proj.progress) : 50,
+      toMemberId: nextCandidate,
+      fromMemberId: assigned[0] || currentUser.id,
+      note: '',
+    });
+  };
+
+  const handleHandoffSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!handoffTarget || !handoffForm.toMemberId) return;
+    try {
+      setSubmittingHandoff(true);
+      const completedPercent = Math.max(0, Math.min(100, Number(handoffForm.completedPercent) || 0));
+      if (handoffTarget.kind === 'task') {
+        await updateTask(handoffTarget.id, {
+          handoffToMemberId: handoffForm.toMemberId,
+          handoffNote: handoffForm.note.trim(),
+          completedPercent,
+        } as any);
+      } else {
+        await updateProject(handoffTarget.id, {
+          handoffToMemberId: handoffForm.toMemberId,
+          handoffFromMemberId: handoffForm.fromMemberId || undefined,
+          handoffNote: handoffForm.note.trim(),
+          completedPercent,
+        } as any);
+      }
+      setHandoffTarget(null);
+    } finally {
+      setSubmittingHandoff(false);
+    }
+  };
 
   const openEditTask = (task: any) => {
     setEditingTaskId(task.id);
@@ -219,6 +302,7 @@ export const ProjectsAndTasks: React.FC = () => {
       dueDate: task.dueDate || getDefaultDueDate(),
       priority: (task.priority || 'Medium') as TaskPriority,
       status: (task.status || 'To Do') as TaskStatus,
+      progress: Number(task.progress ?? (task.status === 'Completed' ? 100 : 0)),
     };
     setEditTaskForm(initial);
     baselineTask.current = initial;
@@ -263,6 +347,7 @@ export const ProjectsAndTasks: React.FC = () => {
     status: 'In Progress' as ProjectStatus,
     progress: 0,
     billingAmount: 0,
+    assignedMemberIds: [] as string[],
   });
   const baselineProject = React.useRef<typeof editProjectForm | null>(null);
 
@@ -277,6 +362,7 @@ export const ProjectsAndTasks: React.FC = () => {
       status: (proj.status === 'In progress' ? 'In Progress' : proj.status === 'On hold' ? 'On Hold' : (proj.status || 'In Progress')) as ProjectStatus,
       progress: proj.progress || 0,
       billingAmount: proj.billingAmount || 0,
+      assignedMemberIds: Array.isArray(proj.assignedMemberIds) ? proj.assignedMemberIds : [],
     };
     setEditProjectForm(initial);
     baselineProject.current = initial;
@@ -290,9 +376,10 @@ export const ProjectsAndTasks: React.FC = () => {
       setIsSubmittingEditProject(true);
       await updateProject(editingProjectId, {
         ...editProjectForm,
+        memberIds: editProjectForm.assignedMemberIds,
         billingAmount: Number(editProjectForm.billingAmount) || 0,
         progress: Number(editProjectForm.progress) || 0,
-      });
+      } as any);
       setShowEditProjectModal(false);
       setEditingProjectId(null);
     } finally {
@@ -362,7 +449,14 @@ export const ProjectsAndTasks: React.FC = () => {
   const hasAllTasksPerm = role === 'admin' || role === 'hr' || perms.includes('tasks') || perms.includes('projects');
   const relevantTasks = hasAllTasksPerm
     ? safeTasks
-    : safeTasks.filter((t) => t && currentUser && (t.assigneeId === currentUser.id || t.ownerId === currentUser.id));
+    : safeTasks.filter(
+        (t) =>
+          t &&
+          currentUser &&
+          (t.assigneeId === currentUser.id ||
+            t.ownerId === currentUser.id ||
+            (Array.isArray(t.contributions) && t.contributions.some((c) => c.memberId === currentUser.id)))
+      );
 
   /* ── Pagination for the list view (kanban shows every card) ── */
   const [taskPage, setTaskPage] = useState(0);
@@ -518,15 +612,89 @@ export const ProjectsAndTasks: React.FC = () => {
                           </p>
                         )}
 
+                        {((task.progress ?? 0) > 0 || (task.contributions && task.contributions.length > 0)) && (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 10.5, fontWeight: 700, color: 'var(--text-secondary)' }}>
+                              <span>Progress</span>
+                              <span>{task.progress ?? 0}%</span>
+                            </div>
+                            <div style={{ width: '100%', height: 5, borderRadius: 999, background: 'var(--bg-raised)', overflow: 'hidden' }}>
+                              <div style={{ width: `${task.progress ?? 0}%`, height: '100%', background: (task.progress ?? 0) >= 100 ? '#10b981' : '#2563eb', borderRadius: 999 }} />
+                            </div>
+                            {Array.isArray(task.contributions) && task.contributions.length > 0 && (
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap', marginTop: 2 }}>
+                                {task.contributions.map((c, idx) => (
+                                  <span
+                                    key={idx}
+                                    data-tip={c.note ? `Handoff note: ${c.note}` : undefined}
+                                    style={{
+                                      fontSize: 10,
+                                      fontWeight: 700,
+                                      padding: '2px 6px',
+                                      borderRadius: 5,
+                                      background: 'rgba(37, 99, 235, 0.08)',
+                                      color: '#2563eb',
+                                      border: '1px solid rgba(37, 99, 235, 0.2)',
+                                    }}
+                                  >
+                                    {c.memberName}: {c.fromProgress}→{c.toProgress}%
+                                  </span>
+                                ))}
+                                {assignee && (task.progress ?? 0) < 100 && (
+                                  <span
+                                    style={{
+                                      fontSize: 10,
+                                      fontWeight: 700,
+                                      padding: '2px 6px',
+                                      borderRadius: 5,
+                                      background: 'rgba(245, 158, 11, 0.1)',
+                                      color: '#d97706',
+                                      border: '1px solid rgba(245, 158, 11, 0.25)',
+                                    }}
+                                  >
+                                    {assignee.name}: {task.progress ?? 0}→100%
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: 8, borderTop: '1px solid var(--border)', fontSize: 11, color: 'var(--text-muted)' }}>
                           <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                             <Clock style={{ width: 12, height: 12, color: 'var(--text-muted)' }} />
                             {task.dueDate}
                           </span>
 
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
                             {assignee && (
                               <Avatar user={assignee} size={20} />
+                            )}
+                            {task.status !== 'Completed' && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openTaskHandoff(task);
+                                }}
+                                data-tip="Hand off remaining work to another member"
+                                style={{
+                                  padding: '3px 6px',
+                                  borderRadius: 6,
+                                  border: '1px solid rgba(37, 99, 235, 0.25)',
+                                  background: 'rgba(37, 99, 235, 0.08)',
+                                  color: '#2563eb',
+                                  fontSize: 10,
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 3,
+                                }}
+                              >
+                                <ArrowRightLeft style={{ width: 10, height: 10 }} />
+                                <span>Hand Off</span>
+                              </button>
                             )}
 
                             <TaskStatusDropdown
@@ -570,6 +738,16 @@ export const ProjectsAndTasks: React.FC = () => {
                     <td>
                       <div style={{ fontWeight: 700, color: 'var(--text-primary)', fontSize: 13 }}>{t.title}</div>
                       <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>{t.description}</div>
+                      {((t.progress ?? 0) > 0 || (t.contributions && t.contributions.length > 0)) && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
+                          <span style={{ fontSize: 10, fontWeight: 800, color: '#2563eb' }}>{t.progress ?? 0}% done</span>
+                          {t.contributions?.map((c, idx) => (
+                            <span key={idx} style={{ fontSize: 10, color: 'var(--text-secondary)', background: 'var(--bg-subtle)', padding: '1px 6px', borderRadius: 4, border: '1px solid var(--border)' }}>
+                              {c.memberName}: {c.fromProgress}→{c.toProgress}%
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </td>
                     <td style={{ color: 'var(--text-primary)', fontSize: 12, fontWeight: 500 }}>{brand?.name}</td>
                     <td>
@@ -594,6 +772,17 @@ export const ProjectsAndTasks: React.FC = () => {
                     </td>
                     <td>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, justifyContent: 'flex-end' }}>
+                        {t.status !== 'Completed' && (
+                          <button
+                            type="button"
+                            onClick={() => openTaskHandoff(t)}
+                            data-tip="Hand off remaining work on this same task"
+                            style={{ padding: '5px 8px', borderRadius: 6, background: 'rgba(37, 99, 235, 0.08)', border: '1px solid rgba(37, 99, 235, 0.25)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, fontWeight: 700, color: '#2563eb' }}
+                          >
+                            <ArrowRightLeft style={{ width: 12, height: 12 }} />
+                            <span>Hand Off</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => openEditTask(t)}
@@ -675,13 +864,69 @@ export const ProjectsAndTasks: React.FC = () => {
                   <div style={{ width: '100%', height: 6, background: 'var(--bg-raised)', borderRadius: 9999, overflow: 'hidden' }}>
                     <div style={{ width: `${proj.progress}%`, height: '100%', background: 'var(--solid-btn-bg)', borderRadius: 9999, transition: 'width 0.4s ease' }} />
                   </div>
+                  {(Array.isArray(proj.assignedMemberIds) && proj.assignedMemberIds.length > 0) || (Array.isArray(proj.contributions) && proj.contributions.length > 0) ? (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 10 }}>
+                      {proj.contributions?.map((c, idx) => (
+                        <span
+                          key={idx}
+                          data-tip={c.note ? `Handoff note: ${c.note}` : undefined}
+                          style={{
+                            fontSize: 10.5,
+                            fontWeight: 700,
+                            padding: '2px 7px',
+                            borderRadius: 6,
+                            background: 'rgba(37, 99, 235, 0.08)',
+                            color: '#2563eb',
+                            border: '1px solid rgba(37, 99, 235, 0.2)',
+                          }}
+                        >
+                          {c.memberName}: {c.fromProgress}→{c.toProgress}%
+                        </span>
+                      ))}
+                      {proj.assignedMemberIds?.map((mid) => {
+                        const m = (allUsers || []).find((u) => u && u.id === mid);
+                        if (!m) return null;
+                        return (
+                          <span
+                            key={mid}
+                            style={{
+                              fontSize: 10.5,
+                              fontWeight: 700,
+                              padding: '2px 7px',
+                              borderRadius: 6,
+                              background: 'var(--bg-subtle)',
+                              color: 'var(--text-secondary)',
+                              border: '1px solid var(--border)',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 4,
+                            }}
+                          >
+                            <Users size={10} />
+                            <span>{m.name}</span>
+                          </span>
+                        );
+                      })}
+                    </div>
+                  ) : null}
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 12, color: 'var(--text-muted)', paddingTop: 12, borderTop: '1px solid var(--border)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 12, color: 'var(--text-muted)', paddingTop: 12, borderTop: '1px solid var(--border)', flexWrap: 'wrap', gap: 8 }}>
                   <span>Timeline: {proj.startDate} → {proj.endDate}</span>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                     {(role === 'admin' || role === 'hr' || perms.includes('projects')) && (
                       <>
+                        {proj.progress < 100 && (
+                          <button
+                            type="button"
+                            onClick={() => openProjectHandoff(proj)}
+                            data-tip="Assign remaining progress to another team member"
+                            style={{ padding: '4px 8px', borderRadius: 6, background: 'rgba(37, 99, 235, 0.08)', border: '1px solid rgba(37, 99, 235, 0.25)', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, fontWeight: 700, color: '#2563eb' }}
+                          >
+                            <ArrowRightLeft style={{ width: 11, height: 11 }} />
+                            <span>Hand Off</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => openEditProject(proj)}
@@ -1027,6 +1272,59 @@ export const ProjectsAndTasks: React.FC = () => {
                 </div>
               </div>
 
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+                  <label style={{ fontWeight: 600, color: 'var(--text-primary)' }}>Progress Completed (%)</label>
+                  <span style={{ fontWeight: 800, color: '#2563eb', fontFamily: 'var(--font-mono)' }}>{editTaskForm.progress}%</span>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <input
+                    type="range"
+                    min="0"
+                    max="100"
+                    step="5"
+                    value={editTaskForm.progress}
+                    onChange={(e) => setEditTaskForm({ ...editTaskForm, progress: Number(e.target.value) })}
+                    style={{ flex: 1, accentColor: '#2563eb' }}
+                  />
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    value={editTaskForm.progress}
+                    onChange={(e) => setEditTaskForm({ ...editTaskForm, progress: Math.max(0, Math.min(100, Number(e.target.value))) })}
+                    style={{ ...inputFieldStyle, width: 70, padding: '6px 8px', textAlign: 'center' }}
+                  />
+                </div>
+                {editingTaskId && editTaskForm.progress < 100 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const task = tasks.find((t) => t.id === editingTaskId);
+                      setShowEditTaskModal(false);
+                      if (task) openTaskHandoff({ ...task, progress: editTaskForm.progress });
+                    }}
+                    style={{
+                      marginTop: 8,
+                      padding: '6px 10px',
+                      borderRadius: 8,
+                      border: '1px solid rgba(37, 99, 235, 0.25)',
+                      background: 'rgba(37, 99, 235, 0.08)',
+                      color: '#2563eb',
+                      fontSize: 11.5,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                    }}
+                  >
+                    <ArrowRightLeft size={12} />
+                    <span>Hand off remaining {100 - editTaskForm.progress}% to another team member</span>
+                  </button>
+                )}
+              </div>
+
               <div style={{ paddingTop: 14, borderTop: '1px solid var(--border)', display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
                 <button
                   type="button"
@@ -1156,6 +1454,73 @@ export const ProjectsAndTasks: React.FC = () => {
                 />
               </div>
 
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+                  <label style={{ fontWeight: 600, color: 'var(--text-primary)' }}>Assigned Team Members</label>
+                  {editingProjectId && editProjectForm.progress < 100 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const proj = projects.find((p) => p.id === editingProjectId);
+                        setShowEditProjectModal(false);
+                        if (proj) openProjectHandoff({ ...proj, progress: editProjectForm.progress, assignedMemberIds: editProjectForm.assignedMemberIds });
+                      }}
+                      style={{
+                        padding: '4px 8px',
+                        borderRadius: 7,
+                        border: '1px solid rgba(37, 99, 235, 0.25)',
+                        background: 'rgba(37, 99, 235, 0.08)',
+                        color: '#2563eb',
+                        fontSize: 11,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                      }}
+                    >
+                      <ArrowRightLeft size={11} />
+                      <span>Hand Off Remaining ({100 - editProjectForm.progress}%)</span>
+                    </button>
+                  )}
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {allUsers
+                    .filter((u) => u.role !== 'brand' && u.isActive !== false && u.status !== 'inactive')
+                    .map((u) => {
+                      const selected = editProjectForm.assignedMemberIds.includes(u.id);
+                      return (
+                        <button
+                          key={u.id}
+                          type="button"
+                          onClick={() => {
+                            const next = selected
+                              ? editProjectForm.assignedMemberIds.filter((id) => id !== u.id)
+                              : [...editProjectForm.assignedMemberIds, u.id];
+                            setEditProjectForm({ ...editProjectForm, assignedMemberIds: next });
+                          }}
+                          style={{
+                            padding: '5px 10px',
+                            borderRadius: 8,
+                            fontSize: 11.5,
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            border: selected ? '1.5px solid #2563eb' : '1px solid var(--border)',
+                            background: selected ? 'rgba(37, 99, 235, 0.1)' : 'var(--bg-subtle)',
+                            color: selected ? '#2563eb' : 'var(--text-secondary)',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5,
+                          }}
+                        >
+                          {selected && <Check size={11} />}
+                          <span>{u.name}</span>
+                        </button>
+                      );
+                    })}
+                </div>
+              </div>
+
               <div style={{ paddingTop: 14, borderTop: '1px solid var(--border)', display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
                 <button
                   type="button"
@@ -1178,6 +1543,139 @@ export const ProjectsAndTasks: React.FC = () => {
                 >
                   {isSubmittingEditProject && <Loader2 className="animate-spin" style={{ width: 13, height: 13 }} />}
                   {isSubmittingEditProject ? 'Saving...' : 'Save Project'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Hand Off Remaining Work Modal (Single Task / Single Project Multi-Contributor Handoff) */}
+      {handoffTarget && (
+        <div style={modalOverlay} onClick={() => setHandoffTarget(null)}>
+          <div
+            style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 18, width: '100%', maxWidth: 460, boxShadow: '0 24px 60px rgba(0,0,0,0.2)', overflow: 'hidden' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div style={{ width: 32, height: 32, borderRadius: 9, background: 'rgba(37, 99, 235, 0.1)', color: '#2563eb', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <ArrowRightLeft size={16} />
+                </div>
+                <div>
+                  <h3 style={{ fontSize: 15.5, fontWeight: 800, color: 'var(--text-primary)', margin: 0 }}>Hand Off Remaining Work</h3>
+                  <p style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2, marginBottom: 0 }}>
+                    Keep one registered {handoffTarget.kind} &amp; assign remaining work to a teammate
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setHandoffTarget(null)}
+                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-secondary)', display: 'flex' }}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <form onSubmit={handleHandoffSubmit} style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 14, fontSize: 12 }}>
+              <div style={{ padding: '10px 12px', borderRadius: 10, background: 'var(--bg-subtle)', border: '1px solid var(--border)' }}>
+                <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                  {handoffTarget.kind === 'task' ? 'Task' : 'Project'}
+                </div>
+                <div style={{ fontSize: 13.5, fontWeight: 800, color: 'var(--text-primary)', marginTop: 2 }}>
+                  {handoffTarget.title}
+                </div>
+              </div>
+
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+                  <label style={{ fontWeight: 700, color: 'var(--text-primary)' }}>Work Completed So Far</label>
+                  <span style={{ fontWeight: 800, color: '#2563eb', fontFamily: 'var(--font-mono)' }}>
+                    {handoffForm.completedPercent}% done · {100 - handoffForm.completedPercent}% left
+                  </span>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <input
+                    type="range"
+                    min="0"
+                    max="99"
+                    step="5"
+                    value={handoffForm.completedPercent}
+                    onChange={(e) => setHandoffForm({ ...handoffForm, completedPercent: Number(e.target.value) })}
+                    style={{ flex: 1, accentColor: '#2563eb' }}
+                  />
+                  <input
+                    type="number"
+                    min="0"
+                    max="99"
+                    value={handoffForm.completedPercent}
+                    onChange={(e) => setHandoffForm({ ...handoffForm, completedPercent: Math.max(0, Math.min(99, Number(e.target.value))) })}
+                    style={{ ...inputFieldStyle, width: 70, padding: '6px 8px', textAlign: 'center' }}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontWeight: 700, color: 'var(--text-primary)', marginBottom: 6 }}>
+                  Completed By (Current Contributor)
+                </label>
+                <select
+                  value={handoffForm.fromMemberId}
+                  onChange={(e) => setHandoffForm({ ...handoffForm, fromMemberId: e.target.value })}
+                  style={inputFieldStyle}
+                >
+                  {allUsers
+                    .filter((u) => u.role !== 'brand' && u.isActive !== false && u.status !== 'inactive')
+                    .map((u) => (
+                      <option key={u.id} value={u.id}>{u.name} ({u.role})</option>
+                    ))}
+                </select>
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontWeight: 700, color: 'var(--text-primary)', marginBottom: 6 }}>
+                  Assign Remaining {100 - handoffForm.completedPercent}% To *
+                </label>
+                <select
+                  required
+                  value={handoffForm.toMemberId}
+                  onChange={(e) => setHandoffForm({ ...handoffForm, toMemberId: e.target.value })}
+                  style={inputFieldStyle}
+                >
+                  <option value="">Select teammate...</option>
+                  {allUsers
+                    .filter((u) => u.role !== 'brand' && u.isActive !== false && u.status !== 'inactive')
+                    .map((u) => (
+                      <option key={u.id} value={u.id}>{u.name} ({u.role})</option>
+                    ))}
+                </select>
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontWeight: 700, color: 'var(--text-primary)', marginBottom: 6 }}>
+                  Handoff Note (What&apos;s done &amp; what&apos;s left)
+                </label>
+                <textarea
+                  rows={2}
+                  placeholder="e.g. First 50 creatives uploaded; remaining 50 need resizing..."
+                  value={handoffForm.note}
+                  onChange={(e) => setHandoffForm({ ...handoffForm, note: e.target.value })}
+                  style={inputFieldStyle}
+                />
+              </div>
+
+              <div style={{ paddingTop: 12, borderTop: '1px solid var(--border)', display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <button type="button" onClick={() => setHandoffTarget(null)} style={{ ...btnSecondary, height: 34, fontSize: 12 }}>
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingHandoff || !handoffForm.toMemberId}
+                  style={{ ...btnPrimary, height: 34, fontSize: 12, opacity: submittingHandoff || !handoffForm.toMemberId ? 0.6 : 1 }}
+                >
+                  {submittingHandoff && <Loader2 className="animate-spin" style={{ width: 13, height: 13 }} />}
+                  <span>Confirm Handoff</span>
                 </button>
               </div>
             </form>

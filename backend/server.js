@@ -368,6 +368,11 @@ connectWithRetry()
         ALTER TABLE users ADD COLUMN IF NOT EXISTS onboarding_completed BOOLEAN DEFAULT false;
         ALTER TABLE settings ADD COLUMN IF NOT EXISTS onboarding_completed BOOLEAN DEFAULT false;
 
+        -- Multi-contributor handoff & split progress support for single projects/tasks
+        ALTER TABLE projects ADD COLUMN IF NOT EXISTS contributions JSONB DEFAULT '[]'::jsonb;
+        ALTER TABLE tasks ADD COLUMN IF NOT EXISTS progress INTEGER DEFAULT 0;
+        ALTER TABLE tasks ADD COLUMN IF NOT EXISTS contributions JSONB DEFAULT '[]'::jsonb;
+
         -- Backfill existing active workspaces that already configured company settings
         UPDATE users SET onboarding_completed = true 
         WHERE onboarding_completed = false 

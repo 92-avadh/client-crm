@@ -39,6 +39,7 @@ const importRetention = () => import('./components/retention/RetentionEngine').t
 const importPortal = () => import('./components/portal/ClientPortal').then(m => ({ default: m.ClientPortal }));
 const importLanding = () => import('./components/landing/LandingPage').then(m => ({ default: m.LandingPage }));
 const importIntake = () => import('./components/intake/ClientIntakePage').then(m => ({ default: m.ClientIntakePage }));
+const importLegal = () => import('./components/legal/LegalPages').then(m => ({ default: m.LegalPage }));
 
 const Dashboard = lazy(importDashboard);
 const ClientsManager = lazy(importClients);
@@ -55,6 +56,7 @@ const RetentionEngine = lazy(importRetention);
 const ClientPortal = lazy(importPortal);
 const LandingPage = lazy(importLanding);
 const ClientIntakePage = lazy(importIntake);
+const LegalPage = lazy(importLegal);
 
 export const prefetchRoute = (tab: string) => {
   switch (tab) {
@@ -380,6 +382,54 @@ const AppRoutes: React.FC<AppRoutesProps> = ({
         element={
           <Suspense fallback={<PageLoader />}>
             <LandingPage isLoggedIn={isLoggedIn} />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/privacy-policy"
+        element={
+          <Suspense fallback={<PageLoader />}>
+            <LegalPage kind="privacy" />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/privacy"
+        element={
+          <Suspense fallback={<PageLoader />}>
+            <LegalPage kind="privacy" />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/terms"
+        element={
+          <Suspense fallback={<PageLoader />}>
+            <LegalPage kind="terms" />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/terms-and-conditions"
+        element={
+          <Suspense fallback={<PageLoader />}>
+            <LegalPage kind="terms" />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/terms-of-service"
+        element={
+          <Suspense fallback={<PageLoader />}>
+            <LegalPage kind="terms" />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/security"
+        element={
+          <Suspense fallback={<PageLoader />}>
+            <LegalPage kind="security" />
           </Suspense>
         }
       />

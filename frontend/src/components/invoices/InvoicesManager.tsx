@@ -27,6 +27,7 @@ import {
 import { AlertTriangle } from 'lucide-react';
 import { getPlanLimits } from '../../utils/subscriptionPlan';
 import { PlanUpgradeModal } from '../common/PlanUpgradeModal';
+import { shareInvoiceViaWhatsApp } from '../../utils/invoicePdf';
 
 /**
  * Invoice module orchestrator.
@@ -321,9 +322,14 @@ export const InvoicesManager: React.FC = () => {
     setPayingInvoice(null);
   };
 
-  const openWhatsAppShare = (inv: Invoice) => {
-    const message = `Invoice ${inv.invoiceNumber} for ₹${inv.totalAmount.toLocaleString('en-IN')} from ${settings.companyName}. Please pay by ${inv.dueDate}. Thank you!`;
-    window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, '_blank');
+  const openWhatsAppShare = async (inv: Invoice) => {
+    const brand = brands.find((b) => b.id === inv.brandId);
+    await shareInvoiceViaWhatsApp({
+      invoice: inv,
+      settings,
+      brand,
+      onNotice: (msg, tone) => showToast(msg, tone),
+    });
   };
 
   const togglePauseRecurring = (id: string) => {

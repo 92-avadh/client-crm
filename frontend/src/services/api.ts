@@ -329,6 +329,10 @@ export const api = {
     list: () => req<any[]>('GET', '/users'),
     listAll: () => fetchAll<any>('/users'),
     get: (id: string) => req<any>('GET', `/users/${id}`),
+    sendInviteOtp: (email: string) =>
+      req<{ success: boolean; message: string; cooldownSeconds?: number }>('POST', '/users/send-invite-otp', { email }),
+    verifyInviteOtp: (email: string, otp: string) =>
+      req<{ success: boolean; verified: boolean }>('POST', '/users/verify-invite-otp', { email, otp }),
     create: (data: any) => req<any>('POST', '/users', data),
     update: (id: string, data: any) => req<any>('PATCH', `/users/${id}`, data),
     deactivate: (id: string) => req<any>('PATCH', `/users/${id}/deactivate`),

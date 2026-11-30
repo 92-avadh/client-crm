@@ -1,10 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../../services/api';
 import type { PortalData } from '../../types';
 import { PremiumLogoLoader } from '../common/PremiumLogoLoader';
 import { QrCodeImage } from '../common/QrCodeImage';
+import { downloadInvoicePdf } from '../../utils/invoicePdf';
 import {
   CheckCircle2,
   AlertTriangle,
@@ -61,6 +62,9 @@ export const ClientPortal: React.FC = () => {
   // Active Invoice Modal
   const [selectedInvoice, setSelectedInvoice] = useState<any | null>(null);
   const [loadingInvoice, setLoadingInvoice] = useState(false);
+  const [downloadingPortalPdf, setDownloadingPortalPdf] = useState(false);
+  const [searchParams] = useSearchParams();
+  const autoOpenedInvoiceRef = useRef(false);
 
   useEffect(() => {
     if (!token) {
@@ -107,6 +111,16 @@ export const ClientPortal: React.FC = () => {
       isMounted = false;
     };
   }, [token]);
+
+  // Auto-open specific invoice when opened from WhatsApp / email direct link (?invoice=<id>)
+  useEffect(() => {
+    const invoiceIdParam = searchParams.get('invoice');
+    if (data && token && invoiceIdParam && !autoOpenedInvoiceRef.current) {
+      autoOpenedInvoiceRef.current = true;
+      handleOpenInvoice(invoiceIdParam);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, token, searchParams]);
 
   const handleDismissSurveyModal = async () => {
     setShowSurveyModal(false);
@@ -1305,16 +1319,119 @@ export const ClientPortal: React.FC = () => {
             })()}
 
             {/* Modal Actions */}
-            <div className="portal-no-print" style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+            <div className="portal-no-print" style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap' }}>
               <button
                 type="button"
-                onClick={() => window.print()}
+                disabled={downloadingPortalPdf}
+                onClick={async () => {
+                  try {
+                    setDownloadingPortalPdf(true);
+                    const invRaw = selectedInvoice.invoice || {};
+                    const agRaw = selectedInvoice.agency || agency || {};
+                    await downloadInvoicePdf(
+                      {
+                        id: invRaw.id,
+                        invoiceNumber: invRaw.invoice_number || invRaw.invoiceNumber || '',
+                        brandId: client.id,
+                        brandName: client.name,
+                        issueDate: invRaw.issue_date || invRaw.issueDate || '',
+                        dueDate: invRaw.due_date || invRaw.dueDate || '',
+                        items: invRaw.items || [],
+                        subtotal: Number(invRaw.subtotal || invRaw.totalAmount || 0),
+                        hasGst: Boolean(invRaw.has_gst || invRaw.hasGst),
+                        gstType: invRaw.gst_type || invRaw.gstType || 'NONE',
+                        cgstAmount: Number(invRaw.cgst_amount || invRaw.cgstAmount || 0),
+                        sgstAmount: Number(invRaw.sgst_amount || invRaw.sgstAmount || 0),
+                        igstAmount: Number(invRaw.igst_amount || invRaw.igstAmount || 0),
+                        totalAmount: Number(invRaw.totalAmount || invRaw.total_amount || 0),
+                        paidAmount: Number(invRaw.paidAmount || invRaw.paid_amount || 0),
+                        status: invRaw.status || 'Sent',
+                        currency: invRaw.currency || client.currency,
+                        currencySymbol: invRaw.currency_symbol || currSym,
+                        notes: invRaw.notes,
+                        bankAccountSnapshot: invRaw.bank_account_snapshot || invRaw.bankAccountSnapshot,
+                      },
+                      {
+                        companyName: agRaw.company_name || agRaw.companyName || agency.companyName || '',
+                        companyLogo: agRaw.companyLogo || agencyLogo || '',
+                        companyEmail: agRaw.company_email || agRaw.companyEmail || agency.companyEmail || '',
+                        companyPhone: agRaw.company_phone || agRaw.companyPhone || agency.companyPhone || '',
+                        companyAddress: agRaw.company_address || agRaw.companyAddress || agency.companyAddress || '',
+                        companyGst: agRaw.company_gst || agRaw.companyGst || '',
+                        companyPan: agRaw.company_pan || agRaw.companyPan || '',
+                        companyState: agRaw.company_state || agRaw.companyState || '',
+                        defaultGstRate: 18,
+                        defaultHsnSac: '998314',
+                        invoicePrefix: 'INV-',
+                        invoiceDesign: agRaw.invoice_design || agRaw.invoiceDesign || {},
+                        bankName: agRaw.bank_name || agRaw.bankName || '',
+                        bankAccountName: agRaw.bank_account_name || agRaw.bankAccountName || agency.bankDetails?.accountName || '',
+                        bankAccountNumber: agRaw.bank_account_number || agRaw.bankAccountNumber || agency.bankDetails?.accountNumber || '',
+                        bankIfsc: agRaw.bank_ifsc || agRaw.bankIfsc || agency.bankDetails?.ifsc || '',
+                        bankBranch: agRaw.bank_branch || agRaw.bankBranch || agency.bankDetails?.branch || '',
+                        upiId: agRaw.upi_id || agRaw.upiId || agency.bankDetails?.upiId || '',
+                        bankAccounts: agRaw.bank_accounts || agRaw.bankAccounts || [],
+                        razorpayKeyId: '',
+                        razorpayConnected: false,
+                        subscriptionPlan: { name: 'Scale', price: 0, billingCycle: 'Monthly', renewalDate: '', status: 'Active' },
+                        currency: client.currency || 'INR',
+                        currencySymbol: currSym,
+                        retentionThresholdDays: 30,
+                        whatsappClickToShareEnabled: true,
+                      },
+                      {
+                        id: client.id,
+                        name: client.name,
+                        ownerName: client.ownerName,
+                        mobile: client.mobile,
+                        email: client.email,
+                        billingAddress: client.billingAddress || '',
+                        city: client.city || '',
+                        state: client.state || '',
+                        pincode: '',
+                        gstNumber: client.gstNumber || '',
+                        serviceDetails: client.serviceDetails,
+                        monthlyFee: client.monthlyFee,
+                        billingCycleDay: client.billingCycleDay,
+                        onboardingDate: '',
+                        status: (client.status as any) || 'Active',
+                        assignedMemberIds: [],
+                        lastActivityDate: '',
+                        lastPaymentDate: '',
+                        documents: [],
+                      }
+                    );
+                  } finally {
+                    setDownloadingPortalPdf(false);
+                  }
+                }}
                 style={{
                   padding: '9px 18px',
                   borderRadius: 10,
                   background: '#059669',
                   color: '#ffffff',
                   border: 'none',
+                  fontSize: 13,
+                  fontWeight: 700,
+                  cursor: downloadingPortalPdf ? 'not-allowed' : 'pointer',
+                  opacity: downloadingPortalPdf ? 0.7 : 1,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                }}
+              >
+                <FileText style={{ width: 14, height: 14 }} />
+                <span>{downloadingPortalPdf ? 'Generating PDF…' : 'Download PDF'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                style={{
+                  padding: '9px 18px',
+                  borderRadius: 10,
+                  background: '#f1f5f9',
+                  color: '#0f172a',
+                  border: '1px solid #cbd5e1',
                   fontSize: 13,
                   fontWeight: 700,
                   cursor: 'pointer',
@@ -1324,7 +1441,7 @@ export const ClientPortal: React.FC = () => {
                 }}
               >
                 <Printer style={{ width: 14, height: 14 }} />
-                <span>Save PDF / Print</span>
+                <span>Print</span>
               </button>
               <button
                 type="button"

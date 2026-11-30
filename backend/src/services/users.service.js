@@ -3,8 +3,18 @@ const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const { getAgencyId } = require('../utils/agency');
 const { resolvePermissions } = require('../utils/permissions');
+const { sendOtpEmail } = require('../utils/mailer');
 
 const genId = () => 'usr_' + crypto.randomBytes(8).toString('hex');
+const genOtp = () => String(crypto.randomInt(100000, 1000000));
+const INVITE_OTP_TTL_MS = 10 * 60 * 1000;
+const INVITE_VERIFIED_WINDOW_MS = 30 * 60 * 1000;
+const INVITE_OTP_COOLDOWN_S = 60;
+const MAX_OTP_ATTEMPTS = 5;
+
+function inviteOtpPurpose(actor) {
+  return ('team_invite:' + getAgencyId(actor)).slice(0, 50);
+}
 
 const USER_ROLES = ['admin', 'hr', 'team', 'brand'];
 
@@ -101,6 +111,90 @@ async function getUser(actor, id) {
   return mapUser(target, await getAssignedBrandIds(targetId));
 }
 
+async function sendInviteOtp(actor, email) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const purpose = inviteOtpPurpose(actor);
+  const agencyId = getAgencyId(actor);
+
+  const emailCheck = await pool.query(
+    'SELECT id FROM users WHERE LOWER(TRIM(email)) = LOWER(TRIM($1))',
+    [cleanEmail]
+  );
+  if (emailCheck.rows.length > 0) return { error: 'email_taken' };
+
+  const prev = await pool.query(
+    `SELECT created_at FROM otp_verifications WHERE LOWER(email) = LOWER($1) AND purpose = $2 ORDER BY created_at DESC LIMIT 1`,
+    [cleanEmail, purpose]
+  );
+  if (prev.rows.length > 0) {
+    const secs = (Date.now() - new Date(prev.rows[0].created_at).getTime()) / 1000;
+    if (secs < INVITE_OTP_COOLDOWN_S) {
+      return { error: 'cooldown', wait: Math.ceil(INVITE_OTP_COOLDOWN_S - secs) };
+    }
+  }
+
+  await pool.query(
+    'DELETE FROM otp_verifications WHERE LOWER(email) = LOWER($1) AND purpose = $2',
+    [cleanEmail, purpose]
+  );
+
+  const otp = genOtp();
+  const expiresAt = new Date(Date.now() + INVITE_OTP_TTL_MS);
+  await pool.query(
+    'INSERT INTO otp_verifications (email, otp_code, purpose, expires_at) VALUES ($1, $2, $3, $4)',
+    [cleanEmail, otp, purpose, expiresAt]
+  );
+
+  const settingsRes = await pool.query(
+    'SELECT company_name FROM settings WHERE agency_id = $1 OR id = $2 LIMIT 1',
+    [agencyId, `set_${agencyId}`]
+  );
+  const companyName = settingsRes.rows[0]?.company_name || 'Retentio';
+  await sendOtpEmail(cleanEmail, otp, companyName);
+
+  return {
+    success: true,
+    message: `Verification OTP sent to ${cleanEmail}`,
+    cooldownSeconds: INVITE_OTP_COOLDOWN_S,
+  };
+}
+
+async function verifyInviteOtp(actor, email, otp) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const purpose = inviteOtpPurpose(actor);
+
+  const { rows } = await pool.query(
+    `SELECT * FROM otp_verifications
+     WHERE LOWER(email) = LOWER($1) AND purpose = $2 AND verified = false
+     ORDER BY created_at DESC LIMIT 1`,
+    [cleanEmail, purpose]
+  );
+  const record = rows[0];
+  if (!record) return { error: 'not_found' };
+
+  if (new Date() > new Date(record.expires_at)) {
+    await pool.query('DELETE FROM otp_verifications WHERE id = $1', [record.id]);
+    return { error: 'expired' };
+  }
+
+  if (record.otp_code !== String(otp || '').trim()) {
+    const attempts = (record.attempts || 0) + 1;
+    if (attempts >= MAX_OTP_ATTEMPTS) {
+      await pool.query('DELETE FROM otp_verifications WHERE id = $1', [record.id]);
+      return { error: 'too_many_attempts' };
+    }
+    await pool.query('UPDATE otp_verifications SET attempts = $1 WHERE id = $2', [attempts, record.id]);
+    return { error: 'invalid_otp' };
+  }
+
+  const validUntil = new Date(Date.now() + INVITE_VERIFIED_WINDOW_MS);
+  await pool.query(
+    'UPDATE otp_verifications SET verified = true, expires_at = $1 WHERE id = $2',
+    [validUntil, record.id]
+  );
+  return { success: true, verified: true };
+}
+
 async function createUser(actor, data) {
   // A password must be supplied by the caller. Previously a hardcoded default
   // ('Change@1234') was issued when none was given, which left a known
@@ -109,12 +203,26 @@ async function createUser(actor, data) {
     return { error: 'password_required' };
   }
 
+  const cleanEmail = String(data.email || '').trim().toLowerCase();
+
   // Email must be unique across all accounts
   const emailCheck = await pool.query(
     'SELECT id FROM users WHERE LOWER(TRIM(email)) = LOWER(TRIM($1))',
-    [data.email]
+    [cleanEmail]
   );
   if (emailCheck.rows.length > 0) return { error: 'email_taken' };
+
+  // Enforce email OTP verification before creating the team member
+  const purpose = inviteOtpPurpose(actor);
+  const verifiedOtp = await pool.query(
+    `SELECT id FROM otp_verifications
+     WHERE LOWER(email) = LOWER($1) AND purpose = $2 AND verified = true AND expires_at > NOW()
+     ORDER BY created_at DESC LIMIT 1`,
+    [cleanEmail, purpose]
+  );
+  if (!verifiedOtp.rows.length) {
+    return { error: 'email_not_verified' };
+  }
 
   const hash = await bcrypt.hash(String(data.password).trim(), 10);
   const id = genId();
@@ -126,11 +234,12 @@ async function createUser(actor, data) {
     `INSERT INTO users (id,name,email,phone,password_hash,role,designation,avatar,brand_id,permissions,created_by,agency_id)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12) RETURNING *`,
     [
-      id, data.name, data.email.toLowerCase(), data.phone || null, hash,
+      id, data.name, cleanEmail, data.phone || null, hash,
       data.role || 'team', data.designation || null, data.avatar || null,
       data.brandId || null, permissionsJson, actorId, agencyId
     ]
   );
+  await pool.query('DELETE FROM otp_verifications WHERE id = $1', [verifiedOtp.rows[0].id]);
   return mapUser(rows[0], []);
 }
 
@@ -327,5 +436,5 @@ async function deleteUser(actor, id) {
 
 module.exports = {
   USER_ROLES,
-  mapUser, getAssignedBrandIds, listUsers, getUser, createUser, updateUser, deactivateUser, deleteUser,
+  mapUser, getAssignedBrandIds, listUsers, getUser, sendInviteOtp, verifyInviteOtp, createUser, updateUser, deactivateUser, deleteUser,
 };

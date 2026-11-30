@@ -24,6 +24,7 @@ const create = asyncHandler(async (req, res) => {
     .optionalString('dueDate', { max: 50, label: 'Due date' })
     .oneOf('priority', tasks.PRIORITIES, { label: 'Priority' })
     .oneOf('status', tasks.STATUSES, { label: 'Status' })
+    .number('progress', { min: 0, max: 100, label: 'Progress' })
     .validate();
 
   res.status(201).json(await tasks.createTask(req.user, body));
@@ -56,9 +57,14 @@ const update = asyncHandler(async (req, res) => {
     .optionalString('dueDate', { max: 50, label: 'Due date' })
     .oneOf('priority', tasks.PRIORITIES, { label: 'Priority' })
     .oneOf('status', tasks.STATUSES, { label: 'Status' })
+    .number('progress', { min: 0, max: 100, label: 'Progress' })
+    .optionalString('handoffToMemberId', { max: 80, label: 'Next assignee' })
+    .optionalString('handoffNote', { max: 1000, label: 'Handoff note' })
+    .number('completedPercent', { min: 0, max: 100, label: 'Completed percentage' })
+    .array('contributions', { max: 50, label: 'Contributors' })
     .validate();
 
-  const updated = await tasks.updateTask(req.params.id, body);
+  const updated = await tasks.updateTask(req.params.id, body, req.user);
   if (!updated) return res.status(404).json({ error: 'We could not find that task.' });
   res.json(updated);
 });

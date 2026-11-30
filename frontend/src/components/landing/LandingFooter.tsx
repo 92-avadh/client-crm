@@ -1,4 +1,5 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 
 export const LandingFooter: React.FC = () => {
   return (
@@ -64,9 +65,9 @@ export const LandingFooter: React.FC = () => {
         <div className="footer__legal m-text-7">
           <p>© 2026 Retentio Inc. All rights reserved. · Client CRM & Operating System</p>
           <ul>
-            <li><a className="m-link" href="#hero">Privacy Policy</a></li>
-            <li><a className="m-link" href="#hero">Terms of Service</a></li>
-            <li><a className="m-link" href="#hero">Security Architecture</a></li>
+            <li><Link className="m-link" to="/privacy-policy">Privacy Policy</Link></li>
+            <li><Link className="m-link" to="/terms">Terms of Service</Link></li>
+            <li><Link className="m-link" to="/security">Security Architecture</Link></li>
           </ul>
         </div>
 

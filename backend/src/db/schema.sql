@@ -90,6 +90,7 @@ CREATE TABLE IF NOT EXISTS projects (
   status VARCHAR(50) DEFAULT 'Not started',
   billing_amount NUMERIC(12,2),
   progress INTEGER DEFAULT 0,
+  contributions JSONB DEFAULT '[]'::jsonb,
   agency_id VARCHAR(50),
   created_at TIMESTAMP DEFAULT NOW()
 );
@@ -112,6 +113,8 @@ CREATE TABLE IF NOT EXISTS tasks (
   due_date DATE,
   priority VARCHAR(20) DEFAULT 'Medium',
   status VARCHAR(30) DEFAULT 'To Do',
+  progress INTEGER DEFAULT 0,
+  contributions JSONB DEFAULT '[]'::jsonb,
   agency_id VARCHAR(50),
   created_at TIMESTAMP DEFAULT NOW()
 );

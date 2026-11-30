@@ -217,57 +217,7 @@ export const ProfileTab: React.FC<ProfileProps> = ({
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
-      {/* Full-screen loader overlay */}
-      {isBusy && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(0, 0, 0, 0.6)',
-            backdropFilter: 'blur(6px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 99999,
-            animation: 'fadeIn 0.15s ease-out',
-            pointerEvents: 'auto',
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 14,
-              padding: '24px 36px',
-              borderRadius: 18,
-              background: 'var(--bg-card, #141414)',
-              border: '1px solid var(--border, rgba(255, 255, 255, 0.12))',
-              boxShadow: '0 25px 60px rgba(0, 0, 0, 0.65)',
-            }}
-          >
-            <div
-              style={{
-                width: 52,
-                height: 52,
-                borderRadius: '50%',
-                background: 'rgba(34, 197, 94, 0.14)',
-                border: '1.5px solid rgba(34, 197, 94, 0.35)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                color: '#22c55e',
-              }}
-            >
-              <Loader2 style={{ width: 28, height: 28 }} className="animate-spin" />
-            </div>
-            <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary, #ffffff)' }}>
-              {photoAction === 'removing' ? 'Removing photo…' : 'Updating profile photo…'}
-            </span>
-          </div>
-        </div>
-      )}
+      {/* Inline avatar spinner handles busy feedback directly on the avatar thumbnail */}
 
       {/* Immersive full-panel drag & drop overlay matching user's reference */}
       {isDragging && (

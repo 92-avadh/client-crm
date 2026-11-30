@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Printer, Share2, Sparkles, Check, FileSpreadsheet, Receipt } from 'lucide-react';
+import { X, Printer, Share2, Sparkles, Check, FileSpreadsheet, Receipt, Download, Loader2 } from 'lucide-react';
 import type { Invoice, AppSettings, Brand } from '../../types';
 import { btnSecondary, modalOverlay, modalCard } from './invoiceStyles';
 import type { SwipeTemplateId } from './SwipeInvoiceTemplates';
+import { downloadInvoicePdf } from '../../utils/invoicePdf';
 import {
   SwipeModernTemplate,
   SwipeClassicFramedTemplate,
@@ -50,8 +51,18 @@ export const InvoicePreviewModal: React.FC<Props> = ({
     }
     return 'modern';
   });
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
 
   if (!invoice) return null;
+
+  const handleDownloadPdf = async () => {
+    try {
+      setDownloadingPdf(true);
+      await downloadInvoicePdf(invoice, settings, brand);
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
 
   const handleSelectTemplate = (tmplId: SwipeTemplateId) => {
     setActiveTemplate(tmplId);
@@ -162,11 +173,30 @@ export const InvoicePreviewModal: React.FC<Props> = ({
           </div>
 
           {/* Right Action Buttons */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={handleDownloadPdf}
+              disabled={downloadingPdf}
+              title="Download invoice PDF file directly"
+              style={{
+                ...btnSecondary,
+                fontSize: 12,
+                background: 'var(--bg-raised)',
+                fontWeight: 650,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                opacity: downloadingPdf ? 0.7 : 1,
+              }}
+            >
+              {downloadingPdf ? <Loader2 className="animate-spin" style={{ width: 14, height: 14 }} /> : <Download style={{ width: 14, height: 14 }} />}
+              <span>Download PDF</span>
+            </button>
             <button
               type="button"
               onClick={() => window.print()}
-              title="Download PDF or print invoice (A4 layout)"
+              title="Print invoice or Save as PDF via browser print"
               style={{
                 ...btnSecondary,
                 fontSize: 12,
@@ -178,7 +208,7 @@ export const InvoicePreviewModal: React.FC<Props> = ({
               }}
             >
               <Printer style={{ width: 14, height: 14 }} />
-              <span>Save PDF / Print</span>
+              <span>Print</span>
             </button>
             {onPrintReceipt && (
               <button

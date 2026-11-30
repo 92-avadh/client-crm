@@ -762,6 +762,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               <ShieldCheck size={13} className="text-emerald-500" />
               <span>Secured with 256-bit AES encryption</span>
             </div>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, marginTop: 8, fontSize: 11.5, color: '#94a3b8' }}>
+              <Link to="/privacy-policy" style={{ color: 'inherit', textDecoration: 'underline' }}>Privacy Policy</Link>
+              <span>·</span>
+              <Link to="/terms" style={{ color: 'inherit', textDecoration: 'underline' }}>Terms of Service</Link>
+            </div>
           </div>
         </div>
 
@@ -1206,6 +1211,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             <div className="security-tagline">
               <ShieldCheck size={13} className="text-emerald-500" />
               <span>Secured with end-to-end encryption</span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, marginTop: 8, fontSize: 11.5, color: '#94a3b8' }}>
+              <Link to="/privacy-policy" style={{ color: 'inherit', textDecoration: 'underline' }}>Privacy Policy</Link>
+              <span>·</span>
+              <Link to="/terms" style={{ color: 'inherit', textDecoration: 'underline' }}>Terms of Service</Link>
             </div>
           </div>
         </div>

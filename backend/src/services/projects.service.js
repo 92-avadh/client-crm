@@ -7,6 +7,19 @@ const PROJECT_STATUSES = ['Not started', 'In Progress', 'On Hold', 'Completed'];
 
 const { formatDateOnly } = require('../utils/dateUtils');
 
+function parseContributions(raw) {
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
 function mapProject(p, memberIds) {
   return {
     id: p.id, brandId: p.brand_id, name: p.name, scope: p.scope,
@@ -14,6 +27,7 @@ function mapProject(p, memberIds) {
     endDate: formatDateOnly(p.end_date),
     status: p.status,
     billingAmount: parseFloat(p.billing_amount || 0), progress: p.progress,
+    contributions: parseContributions(p.contributions),
     createdAt: p.created_at, assignedMemberIds: memberIds || []
   };
 }
@@ -123,18 +137,73 @@ async function createProject(user, data) {
 
 async function updateProject(user, id, data) {
   const agencyId = user ? getAgencyId(user) : null;
+  let prevQuery = 'SELECT * FROM projects WHERE id=$1';
+  const prevParams = [id];
+  if (agencyId) {
+    prevQuery += ' AND (agency_id = $2 OR (agency_id IS NULL AND owner_id = $2))';
+    prevParams.push(agencyId);
+  }
+  const prevRes = await pool.query(prevQuery, prevParams);
+  if (!prevRes.rows.length) return null;
+  const prev = prevRes.rows[0];
+
+  let nextProgress = data.progress ?? prev.progress ?? 0;
+  let nextStatus = data.status ?? prev.status;
+  let nextContributions = Array.isArray(data.contributions)
+    ? data.contributions
+    : parseContributions(prev.contributions);
+
+  if (data.handoffToMemberId) {
+    const existingMembersRes = await pool.query(
+      'SELECT member_id FROM project_assignments WHERE project_id=$1',
+      [id]
+    );
+    const fromMemberId = data.handoffFromMemberId
+      || existingMembersRes.rows[0]?.member_id
+      || user?.id
+      || null;
+    let fromMemberName = user?.name || 'Previous Member';
+    if (fromMemberId) {
+      const uRes = await pool.query('SELECT name FROM users WHERE id=$1 LIMIT 1', [fromMemberId]);
+      if (uRes.rows[0]?.name) fromMemberName = uRes.rows[0].name;
+    }
+    const prevTail = nextContributions.length > 0
+      ? Number(nextContributions[nextContributions.length - 1].toProgress || 0)
+      : 0;
+    const completedSoFar = data.completedPercent !== undefined
+      ? Math.max(prevTail, Math.min(100, Number(data.completedPercent)))
+      : Math.max(prevTail, Number(nextProgress || 0));
+
+    nextContributions = [
+      ...nextContributions,
+      {
+        memberId: fromMemberId,
+        memberName: fromMemberName,
+        fromProgress: prevTail,
+        toProgress: completedSoFar,
+        note: data.handoffNote || '',
+        handedOffAt: new Date().toISOString(),
+      },
+    ];
+    nextProgress = completedSoFar;
+    if (completedSoFar >= 100) nextStatus = 'Completed';
+    else if (nextStatus === 'Not started') nextStatus = 'In Progress';
+  }
+
   let query = `UPDATE projects SET name=COALESCE($1,name), scope=COALESCE($2,scope), start_date=COALESCE($3,start_date),
      end_date=COALESCE($4,end_date), status=COALESCE($5,status), billing_amount=COALESCE($6,billing_amount),
-     progress=COALESCE($7,progress) WHERE id=$8`;
+     progress=COALESCE($7,progress), contributions=$8::jsonb WHERE id=$9`;
   const params = [
     data.name ?? null, data.scope ?? null,
     data.startDate !== undefined ? formatDateOnly(data.startDate) : null,
     data.endDate !== undefined ? formatDateOnly(data.endDate) : null,
-    data.status ?? null,
-    data.billingAmount ?? null, data.progress ?? null, id,
+    nextStatus ?? null,
+    data.billingAmount ?? null, nextProgress ?? null,
+    JSON.stringify(nextContributions),
+    id,
   ];
   if (agencyId) {
-    query += ` AND (agency_id = $9 OR (agency_id IS NULL AND owner_id = $9))`;
+    query += ` AND (agency_id = $10 OR (agency_id IS NULL AND owner_id = $10))`;
     params.push(agencyId);
   }
   query += ' RETURNING *';
@@ -150,6 +219,25 @@ async function updateProject(user, id, data) {
         [id, mid]
       );
     }
+  }
+  if (data.handoffToMemberId) {
+    await pool.query(
+      'INSERT INTO project_assignments (project_id,member_id) VALUES ($1,$2) ON CONFLICT DO NOTHING',
+      [id, data.handoffToMemberId]
+    );
+    try {
+      const { createNotification } = require('./notifications.service');
+      await createNotification({
+        type: 'task',
+        title: `Project Handed Off (${nextProgress}% done)`,
+        message: `"${rows[0].name}" is ${nextProgress}% complete. Remaining ${100 - nextProgress}% is assigned to you.${data.handoffNote ? ` Note: ${data.handoffNote}` : ''}`,
+        linkModule: 'projects',
+        brandId: rows[0].brand_id,
+        targetUserId: data.handoffToMemberId,
+        recipientRoles: ['admin', 'hr', 'team'],
+        agencyId: rows[0].agency_id || agencyId || null,
+      });
+    } catch {}
   }
   return getProject(id);
 }

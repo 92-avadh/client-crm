@@ -15,6 +15,53 @@ const get = asyncHandler(async (req, res) => {
   res.json(user);
 });
 
+const sendInviteOtp = asyncHandler(async (req, res) => {
+  const perms = req.user.permissions || [];
+  const canManage = req.user.role === 'admin' || req.user.role === 'hr' || perms.includes('team');
+  if (!canManage) {
+    return res.status(403).json({ error: "You don't have permission to add team members." });
+  }
+  const body = makeValidator(req.body)
+    .email('email', { required: true, label: 'Email' })
+    .validate();
+
+  const result = await users.sendInviteOtp(req.user, body.email);
+  if (result.error === 'email_taken') {
+    return res.status(409).json({ error: 'That email address is already in use by another account.' });
+  }
+  if (result.error === 'cooldown') {
+    return res.status(429).json({ error: `Please wait ${result.wait}s before requesting another verification code.` });
+  }
+  res.json(result);
+});
+
+const verifyInviteOtp = asyncHandler(async (req, res) => {
+  const perms = req.user.permissions || [];
+  const canManage = req.user.role === 'admin' || req.user.role === 'hr' || perms.includes('team');
+  if (!canManage) {
+    return res.status(403).json({ error: "You don't have permission to add team members." });
+  }
+  const body = makeValidator(req.body)
+    .email('email', { required: true, label: 'Email' })
+    .requiredString('otp', { min: 6, max: 6, label: 'Verification code' })
+    .validate();
+
+  const result = await users.verifyInviteOtp(req.user, body.email, body.otp);
+  if (result.error === 'not_found') {
+    return res.status(400).json({ error: 'No verification code found for this email. Please send a new code.' });
+  }
+  if (result.error === 'expired') {
+    return res.status(400).json({ error: 'Verification code has expired. Please request a new code.' });
+  }
+  if (result.error === 'too_many_attempts') {
+    return res.status(429).json({ error: 'Too many incorrect attempts. Please request a new code.' });
+  }
+  if (result.error === 'invalid_otp') {
+    return res.status(400).json({ error: 'Incorrect verification code. Please check and try again.' });
+  }
+  res.json(result);
+});
+
 const create = asyncHandler(async (req, res) => {
   const perms = req.user.permissions || [];
   const canManage = req.user.role === 'admin' || req.user.role === 'hr' || perms.includes('team');
@@ -40,6 +87,9 @@ const create = asyncHandler(async (req, res) => {
   }
   if (result.error === 'email_taken') {
     return res.status(409).json({ error: 'That email address is already in use by another team member.' });
+  }
+  if (result.error === 'email_not_verified') {
+    return res.status(400).json({ error: "Please verify the team member's email address with the 6-digit OTP before adding." });
   }
   res.status(201).json(result);
 });
@@ -106,4 +156,4 @@ const remove = asyncHandler(async (req, res) => {
   res.json({ message: 'Team member permanently deleted successfully', ...result });
 });
 
-module.exports = { list, get, create, update, deactivate, remove };
+module.exports = { list, get, sendInviteOtp, verifyInviteOtp, create, update, deactivate, remove };

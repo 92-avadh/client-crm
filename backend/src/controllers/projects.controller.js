@@ -31,6 +31,11 @@ const create = asyncHandler(async (req, res) => {
     .number('billingAmount', { min: 0, label: 'Billing amount' })
     .number('progress', { min: 0, max: 100, label: 'Progress' })
     .array('memberIds', { ofStrings: true, max: 100, label: 'Team members' })
+    .optionalString('handoffToMemberId', { max: 80, label: 'Next assignee' })
+    .optionalString('handoffFromMemberId', { max: 80, label: 'Current contributor' })
+    .optionalString('handoffNote', { max: 1000, label: 'Handoff note' })
+    .number('completedPercent', { min: 0, max: 100, label: 'Completed percentage' })
+    .array('contributions', { max: 50, label: 'Contributors' })
     .validate();
 
   res.status(201).json(await projects.createProject(req.user, body));
@@ -46,6 +51,11 @@ const update = asyncHandler(async (req, res) => {
     .number('billingAmount', { min: 0, label: 'Billing amount' })
     .number('progress', { min: 0, max: 100, label: 'Progress' })
     .array('memberIds', { ofStrings: true, max: 100, label: 'Team members' })
+    .optionalString('handoffToMemberId', { max: 80, label: 'Next assignee' })
+    .optionalString('handoffFromMemberId', { max: 80, label: 'Current contributor' })
+    .optionalString('handoffNote', { max: 1000, label: 'Handoff note' })
+    .number('completedPercent', { min: 0, max: 100, label: 'Completed percentage' })
+    .array('contributions', { max: 50, label: 'Contributors' })
     .validate();
 
   const updated = await projects.updateProject(req.user, req.params.id, body);
